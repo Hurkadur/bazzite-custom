@@ -22,6 +22,8 @@ dnf5 install -y \
 # a third-party package source: https://copr.fedorainfracloud.org/coprs/codifryed/CoolerControl
 #   coolercontrold = the background service that reads sensors and drives the fans
 #   coolercontrol  = the desktop window
+#   liquidctl      = support for USB liquid coolers (AIOs); from Fedora's own repos
+#   lm_sensors     = motherboard temperature and fan sensors; from Fedora's own repos
 #
 # Safeguard for updates: if the COPR is unreachable, try again a few times, and if it
 # still fails, stop the build. A stopped build publishes nothing, so the PC keeps the
@@ -31,7 +33,7 @@ dnf5 install -y \
 dnf5 -y copr enable codifryed/CoolerControl
 cc_installed=0
 for attempt in 1 2 3; do
-	if dnf5 install -y coolercontrold coolercontrol; then
+	if dnf5 install -y coolercontrold coolercontrol liquidctl lm_sensors; then
 		cc_installed=1
 		break
 	fi
@@ -45,7 +47,9 @@ if [[ "${cc_installed}" -ne 1 ]]; then
 	echo "CoolerControl could not be installed; failing the build on purpose" >&2
 	exit 1
 fi
-rpm -q coolercontrold coolercontrol
+rpm -q coolercontrold coolercontrol liquidctl lm_sensors
+# CoolerControl talks to liquid coolers through liquidctl's Python module; make sure it is there
+python3 -c 'import liquidctl'
 
 # Package from another COPR, for example:
 #
