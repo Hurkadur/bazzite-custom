@@ -12,6 +12,7 @@ get Bazzite's updates plus your own changes.
 | To change | Edit |
 |---|---|
 | Extra packages | `build_files/build.sh`: the `dnf5 install` list |
+| The `update-quiet` command (updates with one progress line) | `system_files/usr/bin/update-quiet` |
 | Config files shipped with the image | `system_files/`: a file there lands at the same path on the PC |
 | Kernel settings (example, all off) | `system_files/usr/lib/sysctl.d/90-custom.conf` |
 | Base image (desktop or GPU) | `Containerfile`: the `FROM ghcr.io/ublue-os/...` line |
