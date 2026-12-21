@@ -17,7 +17,37 @@ dnf5 install -y \
 	htop \
 	tmux
 
-# Package from a COPR, for example:
+### CoolerControl (fan and pump control, with its desktop app)
+# CoolerControl is not in Fedora's own repos. It comes from its developer's COPR,
+# a third-party package source: https://copr.fedorainfracloud.org/coprs/codifryed/CoolerControl
+#   coolercontrold = the background service that reads sensors and drives the fans
+#   coolercontrol  = the desktop window
+#
+# Safeguard for updates: if the COPR is unreachable, try again a few times, and if it
+# still fails, stop the build. A stopped build publishes nothing, so the PC keeps the
+# last good image (CoolerControl included) and the next daily build tries again.
+# Do NOT change this to "carry on without it": that would publish an image with no
+# fan control and the PC would update to it.
+dnf5 -y copr enable codifryed/CoolerControl
+cc_installed=0
+for attempt in 1 2 3; do
+	if dnf5 install -y coolercontrold coolercontrol; then
+		cc_installed=1
+		break
+	fi
+	echo "CoolerControl install failed (attempt ${attempt} of 3), retrying in 30 seconds"
+	dnf5 clean metadata || true
+	sleep 30
+done
+# Disable the COPR so it doesn't end up enabled on the final image
+dnf5 -y copr disable codifryed/CoolerControl
+if [[ "${cc_installed}" -ne 1 ]]; then
+	echo "CoolerControl could not be installed; failing the build on purpose" >&2
+	exit 1
+fi
+rpm -q coolercontrold coolercontrol
+
+# Package from another COPR, for example:
 #
 # dnf5 -y copr enable ublue-os/staging
 # dnf5 -y install package
@@ -28,3 +58,6 @@ dnf5 install -y \
 # Enable a systemd unit, for example:
 #
 # systemctl enable podman.socket
+
+# Start the CoolerControl service at every boot
+systemctl enable coolercontrold.service
