@@ -1,0 +1,139 @@
+#!/usr/bin/bash
+# update-quiet: the same update as `ujust update` (system image, Flatpaks, Homebrew,
+# containers), but shown as one progress line instead of the full output.
+# The full output is saved to a log file, and warnings and errors are still printed.
+#
+# It starts Bazzite's own updater (uupd) through /usr/libexec/uupd-update, exactly as
+# `ujust update` does, and reads the JSON status lines the updater prints.
+
+set -uo pipefail
+
+UPDATER="${UPDATE_QUIET_UPDATER:-/usr/libexec/uupd-update}"
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/update-quiet"
+KEEP_LOGS=10
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+	echo "Usage: update-quiet"
+	echo "Updates the system like 'ujust update', showing a single progress line."
+	echo "Full logs are kept in ${LOG_DIR}"
+	exit 0
+fi
+
+if [[ ! -x "$UPDATER" ]]; then
+	echo "The updater was not found at ${UPDATER}. Run 'ujust update' instead." >&2
+	exit 1
+fi
+
+mkdir -p "$LOG_DIR"
+LOG="${LOG_DIR}/update-$(date +%Y%m%d-%H%M%S).log"
+# Keep only the newest logs
+ls -1t "$LOG_DIR"/update-*.log 2>/dev/null | tail -n +"$KEEP_LOGS" | xargs -r rm -f --
+
+IS_TTY=0
+[[ -t 1 ]] && IS_TTY=1
+BAR_WIDTH=24
+last_plain=""
+problems=0
+
+clear_line() {
+	[[ "$IS_TTY" -eq 1 ]] && printf '\r\033[K'
+}
+
+draw() {
+	# $1 = percent (may be empty), $2 = text
+	local pct="$1" text="$2"
+	if [[ "$IS_TTY" -ne 1 ]]; then
+		# Not a terminal (output piped to a file): print each stage once, no bar
+		if [[ "$text" != "$last_plain" ]]; then
+			echo "$text"
+			last_plain="$text"
+		fi
+		return
+	fi
+	local cols room
+	cols=$(tput cols 2>/dev/null || echo 80)
+	if [[ "$pct" =~ ^[0-9]+$ ]]; then
+		(( pct > 100 )) && pct=100
+		local filled=$(( pct * BAR_WIDTH / 100 )) bar="" i
+		for (( i = 0; i < BAR_WIDTH; i++ )); do
+			if (( i < filled )); then bar+="#"; else bar+="-"; fi
+		done
+		room=$(( cols - BAR_WIDTH - 10 ))
+		(( room < 10 )) && room=10
+		printf '\r\033[K[%s] %3d%%  %s' "$bar" "$pct" "${text:0:room}"
+	else
+		room=$(( cols - 2 ))
+		printf '\r\033[K%s' "${text:0:room}"
+	fi
+}
+
+message() {
+	# Print a full line above the progress line
+	clear_line
+	echo "$1"
+}
+
+echo "Updating. Full log: ${LOG}"
+
+# One jq process turns each JSON status line into a tab-separated row:
+#   kind, percent, step, total, title, description, text
+# Lines that are not JSON are only written to the log.
+JQ_FILTER='
+def clean: tostring | gsub("[\t\r\n]+"; " ");
+fromjson? | select(type == "object") |
+if (.level == "ERROR" or .level == "WARN") then
+	["problem", "", "", "", (.level // ""), (.module // "" | clean),
+	 ([.msg, .hint, .context, .output] | map(select(. != null and . != "") | clean) | unique | join(" | "))]
+elif (.msg == "Updating" or .title != null) then
+	["progress", ((.overall // "") | if type == "number" then floor else . end),
+	 (.progress // ""), (.total // ""), (.title // .module // "" | clean),
+	 (.description // "" | clean), (.status // "" | clean)]
+else empty end | map(tostring) | join("\u001f")'
+
+while IFS=$'\x1f' read -r kind pct step total title desc text; do
+	case "$kind" in
+		progress)
+			label="$title"
+			[[ -n "$desc" ]] && label+=": $desc"
+			if [[ "$step" =~ ^[0-9]+$ && "$total" =~ ^[0-9]+$ && "$total" -gt 0 ]]; then
+				shown=$(( step + 1 ))
+				(( shown > total )) && shown=$total
+				label="Step ${shown} of ${total}, ${label}"
+			fi
+			draw "$pct" "$label"
+			;;
+		problem)
+			problems=$(( problems + 1 ))
+			if [[ "$title" == "ERROR" ]]; then
+				message "Error${desc:+ in $desc}: ${text:0:600}"
+			else
+				message "Warning${desc:+ in $desc}: ${text:0:600}"
+			fi
+			;;
+	esac
+done < <("$UPDATER" 2>&1 | tee -a "$LOG" | jq -R -r --unbuffered "$JQ_FILTER"; echo "${PIPESTATUS[0]}" > "${LOG}.status")
+
+status=$(cat "${LOG}.status" 2>/dev/null || echo 1)
+rm -f "${LOG}.status"
+clear_line
+
+if [[ "$status" -ne 0 ]]; then
+	echo "The update did not finish (exit code ${status}). Nothing is broken: the PC keeps running the system it has."
+	echo "See the full log: ${LOG}"
+	exit "$status"
+fi
+
+if [[ "$problems" -gt 0 ]]; then
+	echo "Update finished with ${problems} warning(s) or error(s) shown above. Full log: ${LOG}"
+else
+	echo "Update finished."
+fi
+
+# A new system image only takes effect after a restart
+if command -v rpm-ostree > /dev/null; then
+	if rpm-ostree status --json 2>/dev/null | jq -e '.deployments[0].booted == false' > /dev/null 2>&1; then
+		echo "A new system image is ready. Restart the PC to start using it."
+	else
+		echo "The system image was already up to date, so no restart is needed."
+	fi
+fi
