@@ -47,9 +47,8 @@ if [[ "${cc_installed}" -ne 1 ]]; then
 	echo "CoolerControl could not be installed; failing the build on purpose" >&2
 	exit 1
 fi
-rpm -q coolercontrold coolercontrol liquidctl lm_sensors
-# CoolerControl talks to liquid coolers through liquidctl's Python module; make sure it is there
-python3 -c 'import liquidctl'
+# CoolerControl talks to liquid coolers through liquidctl's Python module (python3-liquidctl)
+rpm -q coolercontrold coolercontrol liquidctl python3-liquidctl lm_sensors
 
 # Package from another COPR, for example:
 #
